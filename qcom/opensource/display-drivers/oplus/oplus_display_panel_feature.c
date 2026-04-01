@@ -702,16 +702,18 @@ void oplus_panel_update_backlight(struct dsi_panel *panel,
 
 	if(panel->pwm_params.pack_backlight == false) {
 		mutex_lock(&panel->panel_tx_lock);
+
+		if (panel->oplus_priv.dsi_cmd_need_to_package) {
+			dsi_cmd_set_type_status = 0;
+			panel->oplus_priv.dsi_cmd_need_to_package = false;
+		}
+
 #if defined(CONFIG_PXLW_IRIS)
 		if (iris_is_chip_supported() && iris_is_pt_mode(panel))
 			rc = iris_update_backlight(inverted_dbv_bl_lvl);
 		else
 #endif
-		if (panel->oplus_priv.dsi_cmd_need_to_package) {
-			dsi_cmd_set_type_status = 0;
-			panel->oplus_priv.dsi_cmd_need_to_package = false;
-		}
-		rc = oplus_panel_set_display_brightness(panel, dsi, (u16)inverted_dbv_bl_lvl);
+			rc = oplus_panel_set_display_brightness(panel, dsi, (u16)inverted_dbv_bl_lvl);
 		mutex_unlock(&panel->panel_tx_lock);
 		if (rc < 0)
 			LCD_ERR("failed to update dcs backlight:%d\n", bl_lvl);
