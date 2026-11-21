@@ -3630,7 +3630,7 @@ static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 
 	vibrator_init(aw_haptic);
 	haptic_init(aw_haptic);
-	aw_haptic->work_queue = create_singlethread_workqueue("aw_haptic_vibrator_work_queue");
+	aw_haptic->work_queue = alloc_ordered_workqueue("aw_haptic_vibrator_work_queue",WQ_HIGHPRI | WQ_MEM_RECLAIM);
 	if (!aw_haptic->work_queue) {
 		aw_err("Error creating aw_haptic_vibrator_work_queue");
 		return -ERANGE;
