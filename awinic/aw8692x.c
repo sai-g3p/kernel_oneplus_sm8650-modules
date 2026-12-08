@@ -312,7 +312,7 @@ static void aw8692x_play_mode(struct aw_haptic *aw_haptic, uint8_t play_mode)
 					 AW8692X_BIT_PLAYCFG3_PLAY_MODE_MASK,
 					 AW8692X_BIT_PLAYCFG3_PLAY_MODE_RAM);
 		aw8692x_auto_brake_mode(aw_haptic, true);
-		aw8692x_bst_mode_config(aw_haptic, AW_BST_BYPASS_MODE);
+		aw8692x_bst_mode_config(aw_haptic, AW_BST_BOOST_MODE);
 		aw8692x_vbat_mode_config(aw_haptic, AW_CONT_VBAT_SW_COMP_MODE);
 		break;
 	case AW_RTP_MODE:
@@ -355,6 +355,8 @@ static void aw8692x_stop(struct aw_haptic *aw_haptic)
 	int ret = 0;
 
 	aw_haptic->play_mode = AW_STANDBY_MODE;
+	if (aw8692x_get_glb_state(aw_haptic) == AW8692X_BIT_GLBRD5_STATE_STANDBY)
+		return;
 	reg_val = AW8692X_BIT_PLAYCFG4_STOP_ON;
 	haptic_hv_i2c_writes(aw_haptic, AW8692X_REG_PLAYCFG4, &reg_val, AW_I2C_BYTE_ONE);
 	ret = aw8692x_wait_enter_standby(aw_haptic);

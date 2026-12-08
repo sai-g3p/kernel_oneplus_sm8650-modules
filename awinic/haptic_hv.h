@@ -155,6 +155,17 @@ enum {
 };
 #endif
 
+#ifdef AW_INPUT_FRAMEWORK
+#define AW_CUSTOM_FIFO_MAX		(64 * 1024)
+
+struct aw_custom_fifo_data {
+	uint32_t idx;
+	uint32_t length;
+	uint32_t play_rate_hz;
+	const uint8_t __user *data;
+};
+#endif
+
 #if KERNEL_VERSION(4, 4, 1) >= LINUX_VERSION_CODE
 #define TIMED_OUTPUT
 #endif
@@ -614,6 +625,7 @@ struct aw_haptic {
 	/* AW869XX */
 	bool i2s_config;
 	bool rtp_init;
+	bool custom_rtp;
 	bool ram_init;
 	bool dual_flag;
 
@@ -684,7 +696,6 @@ struct aw_haptic {
 	struct hrtimer timer;
 	struct mutex rtp_lock;
 	struct work_struct rtp_work;
-	struct work_struct stop_work;
 	struct delayed_work ram_work;
 	struct work_struct vibrator_work;
 	struct workqueue_struct *work_queue;

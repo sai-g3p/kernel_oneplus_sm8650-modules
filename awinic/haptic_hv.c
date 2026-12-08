@@ -18,7 +18,7 @@
 
 #define HAPTIC_HV_DRIVER_VERSION	"v1.5.0"
 
-char *aw_ram_name = "haptic_ram.bin";
+char *aw_ram_name = "aw8697_haptic.bin";
 char aw_rtp_name[][AW_RTP_NAME_MAX] = {
 	{"haptic_rtp_osc_24K_5s.bin"},
 	{"haptic_rtp.bin"},
@@ -809,15 +809,46 @@ static void rtp_trim_lra_cali(struct aw_haptic *aw_haptic)
 #endif
 }
 
-#ifdef AW_INPUT_FRAMEWORK
-static void input_stop_work_routine(struct work_struct *work)
+/* Caller must hold aw_haptic->lock */
+static void aw_rtp_stop_locked(struct aw_haptic *aw_haptic)
 {
-	struct aw_haptic *aw_haptic = container_of(work, struct aw_haptic, stop_work);
-
-	mutex_lock(&aw_haptic->lock);
 	hrtimer_cancel(&aw_haptic->timer);
+	aw_haptic->func->set_rtp_aei(aw_haptic, false);
 	aw_haptic->func->play_stop(aw_haptic);
-	mutex_unlock(&aw_haptic->lock);
+	aw_haptic->func->irq_clear(aw_haptic);
+	mutex_lock(&aw_haptic->rtp_lock);
+	aw_haptic->rtp_init = false;
+	mutex_unlock(&aw_haptic->rtp_lock);
+}
+
+/* Caller must hold aw_haptic->lock */
+static void aw_rtp_prepare_locked(struct aw_haptic *aw_haptic)
+{
+	aw_haptic->func->upload_lra(aw_haptic,
+				    aw_haptic->osc_cali_data ? AW_OSC_CALI_LRA : AW_F0_CALI_LRA);
+	ram_vbat_comp(aw_haptic, false);
+	aw_haptic->func->play_mode(aw_haptic, AW_RTP_MODE);
+}
+
+#ifdef AW_INPUT_FRAMEWORK
+#define AW_VIB_DEV_NAME			"awinic_vibrator"
+#else
+#define AW_VIB_DEV_NAME			"vibrator"
+#endif
+
+#ifdef AW_INPUT_FRAMEWORK
+static uint8_t input_scale_gain(uint32_t val)
+{
+	val = min_t(uint32_t, val, 0x7fff);
+	return val ? max_t(uint8_t, 1, val * 0x80 / 0x7fff) : 0;
+}
+
+static void input_cancel_pending_work(struct aw_haptic *aw_haptic)
+{
+	aw_haptic->state = 0;
+	cancel_work_sync(&aw_haptic->rtp_work);
+	cancel_work_sync(&aw_haptic->input_vib_work);
+	cancel_work_sync(&aw_haptic->gain_work);
 }
 
 static void input_gain_work_routine(struct work_struct *work)
@@ -846,7 +877,7 @@ static void input_vib_work_routine(struct work_struct *work)
 			aw_haptic->func->set_wav_loop(aw_haptic, 0x00, 0x00);
 			ram_play(aw_haptic, AW_RAM_MODE);
 		} else if (aw_haptic->activate_mode == AW_RAM_LOOP_MODE) {
-			ram_vbat_comp(aw_haptic, true);
+			ram_vbat_comp(aw_haptic, false);
 			aw_haptic->func->set_repeat_seq(aw_haptic, aw_haptic->index);
 			ram_play(aw_haptic, AW_RAM_LOOP_MODE);
 			/* run ms timer */
@@ -859,6 +890,51 @@ static void input_vib_work_routine(struct work_struct *work)
 	mutex_unlock(&aw_haptic->lock);
 }
 
+static int input_upload_custom_fifo(struct aw_haptic *aw_haptic,
+				    const struct ff_effect *effect)
+{
+	struct aw_custom_fifo_data custom_data = {};
+	struct aw_haptic_container *aw_fw;
+
+	if (copy_from_user(&custom_data, effect->u.periodic.custom_data, sizeof(custom_data)))
+		return -EFAULT;
+
+	if (!custom_data.length || custom_data.length > AW_CUSTOM_FIFO_MAX || !custom_data.data)
+		return -EINVAL;
+
+	aw_fw = vmalloc(custom_data.length + sizeof(int));
+	if (!aw_fw)
+		return -ENOMEM;
+
+	if (copy_from_user(aw_fw->data, custom_data.data, custom_data.length)) {
+		vfree(aw_fw);
+		return -EFAULT;
+	}
+	aw_fw->len = custom_data.length;
+
+	input_cancel_pending_work(aw_haptic);
+
+	mutex_lock(&aw_haptic->lock);
+	aw_rtp_stop_locked(aw_haptic);
+
+	/* Clamp u16-cast magnitude on s16 overflow in QTI HAL */
+	aw_haptic->gain = input_scale_gain((uint16_t)effect->u.periodic.magnitude);
+	aw_haptic->activate_mode = AW_RTP_MODE;
+	aw_haptic->custom_rtp = true;
+
+	mutex_lock(&aw_haptic->rtp_lock);
+	vfree(aw_haptic->aw_rtp);
+	aw_haptic->aw_rtp = aw_fw;
+	mutex_unlock(&aw_haptic->rtp_lock);
+
+	/* Pre-stage LRA, gain, and RTP mode synchronously during EVIOCSFF */
+	if (aw_haptic->ram.base_addr)
+		aw_rtp_prepare_locked(aw_haptic);
+
+	mutex_unlock(&aw_haptic->lock);
+	return 0;
+}
+
 static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 			       struct ff_effect *old)
 {
@@ -867,9 +943,15 @@ static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 	int wav_id_max = 0;
 	int ret = 0;
 
+	if (effect->type == FF_PERIODIC && effect->u.periodic.waveform == FF_CUSTOM &&
+	    effect->u.periodic.custom_len == sizeof(struct aw_custom_fifo_data))
+		return input_upload_custom_fifo(aw_haptic, effect);
+
 	mutex_lock(&aw_haptic->lock);
 	switch (effect->type) {
 	case FF_CONSTANT:
+		aw_haptic->custom_rtp = false;
+		aw_haptic->gain = input_scale_gain(max_t(int, effect->u.constant.level, 0));
 		aw_haptic->activate_mode = AW_RAM_LOOP_MODE;
 		aw_haptic->duration = effect->replay.length;
 		aw_haptic->index = aw_haptic->ram.ram_num;
@@ -883,6 +965,7 @@ static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 			return -ERANGE;
 		}
 		aw_info("waveform id = %d", wav_id);
+		aw_haptic->custom_rtp = false;
 		wav_id_max = aw_haptic->rtp_num + aw_haptic->ram.ram_num - 1;
 		if (wav_id > 0 && wav_id < aw_haptic->ram.ram_num) {
 			aw_haptic->activate_mode = AW_RAM_MODE;
@@ -917,7 +1000,8 @@ static int input_playback(struct input_dev *dev, int effect_id, int val)
 	if (val > 0) {
 		aw_haptic->state = 1;
 	} else {
-		queue_work(aw_haptic->work_queue, &aw_haptic->stop_work);
+		/* Stop happens synchronously in input_erase (EVIOCRMFF) */
+		aw_haptic->state = 0;
 		return 0;
 	}
 	switch (aw_haptic->activate_mode) {
@@ -942,7 +1026,19 @@ static int input_erase(struct input_dev *dev, int effect_id)
 {
 	struct aw_haptic *aw_haptic = input_get_drvdata(dev);
 
+	input_cancel_pending_work(aw_haptic);
+
+	mutex_lock(&aw_haptic->lock);
+	aw_rtp_stop_locked(aw_haptic);
+	mutex_lock(&aw_haptic->rtp_lock);
+	if (aw_haptic->custom_rtp) {
+		vfree(aw_haptic->aw_rtp);
+		aw_haptic->aw_rtp = NULL;
+		aw_haptic->custom_rtp = false;
+	}
+	mutex_unlock(&aw_haptic->rtp_lock);
 	aw_haptic->duration = 0;
+	mutex_unlock(&aw_haptic->lock);
 
 	return 0;
 }
@@ -966,7 +1062,7 @@ static int input_framework_init(struct aw_haptic *aw_haptic)
 	input_dev = devm_input_allocate_device(aw_haptic->dev);
 	if (input_dev == NULL)
 		return -ENOMEM;
-	input_dev->name = "aw-haptic-hv";
+	input_dev->name = "awinic_haptic";
 	input_set_drvdata(input_dev, aw_haptic);
 	aw_haptic->input_dev = input_dev;
 	input_set_capability(input_dev, EV_FF, FF_GAIN);
@@ -983,7 +1079,6 @@ static int input_framework_init(struct aw_haptic *aw_haptic)
 	input_dev->ff->erase = input_erase;
 	input_dev->ff->set_gain = input_set_gain;
 	INIT_WORK(&aw_haptic->gain_work, input_gain_work_routine);
-	INIT_WORK(&aw_haptic->stop_work, input_stop_work_routine);
 	INIT_WORK(&aw_haptic->input_vib_work, input_vib_work_routine);
 	ret = input_register_device(input_dev);
 	if (ret < 0) {
@@ -1164,59 +1259,70 @@ static int wait_enter_rtp_mode(struct aw_haptic *aw_haptic)
 static void rtp_work_routine(struct work_struct *work)
 {
 	int ret = -1;
-	const struct firmware *rtp_file;
 	struct aw_haptic *aw_haptic = container_of(work, struct aw_haptic, rtp_work);
 
 	if (!aw_haptic->ram.base_addr) {
 		aw_err("base addr is 0, not allow rtp play");
 		return;
 	}
+
+	if (!aw_haptic->custom_rtp || aw_haptic->play_mode != AW_RTP_MODE) {
+		mutex_lock(&aw_haptic->lock);
+		aw_rtp_stop_locked(aw_haptic);
+		if (!aw_haptic->state) {
+			mutex_unlock(&aw_haptic->lock);
+			return;
+		}
+		mutex_unlock(&aw_haptic->lock);
+	}
+
+	mutex_lock(&aw_haptic->rtp_lock);
+	if (!aw_haptic->custom_rtp) {
+		const struct firmware *rtp_file;
+
+		/* fw loaded */
+		ret = request_firmware(&rtp_file, aw_rtp_name[aw_haptic->rtp_file_num],
+				       aw_haptic->dev);
+		if (ret < 0) {
+			aw_err("failed to read %s", aw_rtp_name[aw_haptic->rtp_file_num]);
+			mutex_unlock(&aw_haptic->rtp_lock);
+			return;
+		}
+		aw_haptic->rtp_init = false;
+		vfree(aw_haptic->aw_rtp);
+		aw_haptic->aw_rtp = vmalloc(rtp_file->size + sizeof(int));
+		if (!aw_haptic->aw_rtp) {
+			release_firmware(rtp_file);
+			aw_err("error allocating memory");
+			mutex_unlock(&aw_haptic->rtp_lock);
+			return;
+		}
+		aw_haptic->aw_rtp->len = rtp_file->size;
+		aw_info("rtp file:[%s] size = %dbytes",
+			aw_rtp_name[aw_haptic->rtp_file_num], aw_haptic->aw_rtp->len);
+		memcpy(aw_haptic->aw_rtp->data, rtp_file->data, rtp_file->size);
+		release_firmware(rtp_file);
+	} else if (!aw_haptic->aw_rtp) {
+		mutex_unlock(&aw_haptic->rtp_lock);
+		return;
+	}
+	mutex_unlock(&aw_haptic->rtp_lock);
+
 	mutex_lock(&aw_haptic->lock);
-	hrtimer_cancel(&aw_haptic->timer);
-	aw_haptic->func->play_stop(aw_haptic);
-	aw_haptic->func->set_rtp_aei(aw_haptic, false);
-	aw_haptic->func->irq_clear(aw_haptic);
 	if (!aw_haptic->state) {
 		mutex_unlock(&aw_haptic->lock);
 		return;
 	}
-	mutex_unlock(&aw_haptic->lock);
-	mutex_lock(&aw_haptic->rtp_lock);
-	/* fw loaded */
-	ret = request_firmware(&rtp_file, aw_rtp_name[aw_haptic->rtp_file_num], aw_haptic->dev);
-	if (ret < 0) {
-		aw_err("failed to read %s", aw_rtp_name[aw_haptic->rtp_file_num]);
-		mutex_unlock(&aw_haptic->rtp_lock);
-		return;
-	}
-	aw_haptic->rtp_init = false;
-	vfree(aw_haptic->aw_rtp);
-	aw_haptic->aw_rtp = vmalloc(rtp_file->size + sizeof(int));
-	if (!aw_haptic->aw_rtp) {
-		release_firmware(rtp_file);
-		aw_err("error allocating memory");
-		mutex_unlock(&aw_haptic->rtp_lock);
-		return;
-	}
-	aw_haptic->aw_rtp->len = rtp_file->size;
-	aw_info("rtp file:[%s] size = %dbytes",
-		aw_rtp_name[aw_haptic->rtp_file_num], aw_haptic->aw_rtp->len);
-	memcpy(aw_haptic->aw_rtp->data, rtp_file->data, rtp_file->size);
-	mutex_unlock(&aw_haptic->rtp_lock);
-	release_firmware(rtp_file);
-	mutex_lock(&aw_haptic->lock);
+	if (!aw_haptic->custom_rtp || aw_haptic->play_mode != AW_RTP_MODE)
+		aw_rtp_prepare_locked(aw_haptic);
 	aw_haptic->rtp_init = true;
 
-	aw_haptic->func->upload_lra(aw_haptic, AW_OSC_CALI_LRA);
-	/* gain */
-	ram_vbat_comp(aw_haptic, false);
-	/* rtp mode config */
-	aw_haptic->func->play_mode(aw_haptic, AW_RTP_MODE);
 	/* haptic go */
 	aw_haptic->func->play_go(aw_haptic, true);
 	usleep_range(2000, 2500);
 	ret = wait_enter_rtp_mode(aw_haptic);
 	if (ret < 0) {
+		aw_haptic->rtp_init = false;
 		mutex_unlock(&aw_haptic->lock);
 		return;
 	}
@@ -1226,7 +1332,7 @@ static void rtp_work_routine(struct work_struct *work)
 	pm_qos_enable(aw_haptic, true);
 	aw_haptic->rtp_cnt = 0;
 	rtp_play(aw_haptic);
-	if (aw_haptic->play_mode == AW_RTP_MODE)
+	if (aw_haptic->play_mode == AW_RTP_MODE && aw_haptic->rtp_init)
 		aw_haptic->func->set_rtp_aei(aw_haptic, true);
 	pm_qos_enable(aw_haptic, false);
 	mutex_unlock(&aw_haptic->rtp_lock);
@@ -1991,6 +2097,7 @@ static ssize_t rtp_store(struct device *dev, struct device_attribute *attr,
 	mutex_lock(&aw_haptic->lock);
 	if ((val > 0) && (val < aw_haptic->rtp_num)) {
 		aw_haptic->state = 1;
+		aw_haptic->custom_rtp = false;
 		aw_haptic->rtp_file_num = val;
 		aw_info("aw_rtp_name[%d]: %s", val, aw_rtp_name[val]);
 	} else if (val == 0) {
@@ -3277,7 +3384,7 @@ static int vibrator_init(struct aw_haptic *aw_haptic)
 	if (!ret)
 		aw_haptic->vib_dev.name = "vibrator_r";
 #else
-	aw_haptic->vib_dev.name = "vibrator";
+	aw_haptic->vib_dev.name = AW_VIB_DEV_NAME;
 #endif
 	aw_haptic->vib_dev.get_time = vibrator_get_time;
 	aw_haptic->vib_dev.enable = vibrator_enable;
@@ -3302,7 +3409,7 @@ static int vibrator_init(struct aw_haptic *aw_haptic)
 	if (!ret)
 		aw_haptic->vib_dev.name = "vibrator_r";
 #else
-	aw_haptic->vib_dev.name = "vibrator";
+	aw_haptic->vib_dev.name = AW_VIB_DEV_NAME;
 #endif
 	aw_haptic->vib_dev.brightness_get = brightness_get;
 	aw_haptic->vib_dev.brightness_set = brightness_set;
@@ -3533,6 +3640,7 @@ static int aw_remove(struct i2c_client *i2c)
 	cancel_work_sync(&aw_haptic->haptic_audio.work);
 	hrtimer_cancel(&aw_haptic->haptic_audio.timer);
 	cancel_work_sync(&aw_haptic->rtp_work);
+	vfree(aw_haptic->aw_rtp);
 	cancel_work_sync(&aw_haptic->vibrator_work);
 	hrtimer_cancel(&aw_haptic->timer);
 	mutex_destroy(&aw_haptic->lock);
