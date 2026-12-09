@@ -495,14 +495,14 @@ static void ram_vbat_comp(struct aw_haptic *aw_haptic, bool flag)
 				aw_dbg("gain limit=%d", temp_gain);
 			}
 			aw_haptic->func->set_gain(aw_haptic, temp_gain);
-			aw_info("ram vbat comp open");
+			aw_dbg("ram vbat comp open");
 		} else {
 			aw_haptic->func->set_gain(aw_haptic, aw_haptic->gain);
-			aw_info("ram vbat comp close");
+			aw_dbg("ram vbat comp close");
 		}
 	} else {
 		aw_haptic->func->set_gain(aw_haptic, aw_haptic->gain);
-		aw_info("ram vbat comp close");
+		aw_dbg("ram vbat comp close");
 	}
 }
 
@@ -981,7 +981,7 @@ static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 		aw_haptic->activate_mode = AW_RAM_LOOP_MODE;
 		aw_haptic->duration = effect->replay.length;
 		aw_haptic->index = aw_haptic->ram.ram_num;
-		aw_info("waveform id = %d", aw_haptic->index);
+		aw_dbg("waveform id = %d", aw_haptic->index);
 		break;
 	case FF_PERIODIC:
 		ret = copy_from_user(&wav_id, effect->u.periodic.custom_data, sizeof(short));
@@ -990,7 +990,7 @@ static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 			mutex_unlock(&aw_haptic->lock);
 			return -ERANGE;
 		}
-		aw_info("waveform id = %d", wav_id);
+		aw_dbg("waveform id = %d", wav_id);
 		aw_haptic->custom_rtp = false;
 		wav_id_max = aw_haptic->rtp_num + aw_haptic->ram.ram_num - 1;
 		if (wav_id > 0 && wav_id < aw_haptic->ram.ram_num) {
@@ -1077,7 +1077,7 @@ static void input_set_gain(struct input_dev *dev, uint16_t gain)
 		gain = 0x7fff;
 	aw_haptic->gain = gain * 0x80 / 0x7fff;
 	queue_work(aw_haptic->work_queue, &aw_haptic->gain_work);
-	aw_info("aw_haptic->gain = 0x%02x", aw_haptic->gain);
+	aw_dbg("aw_haptic->gain = 0x%02x", aw_haptic->gain);
 }
 
 static int input_framework_init(struct aw_haptic *aw_haptic)
@@ -1246,7 +1246,7 @@ static int rtp_play(struct aw_haptic *aw_haptic)
 			if (aw_haptic->rtp_cnt != aw_rtp->len)
 				aw_err("rtp play suspend!");
 			else
-				aw_info("rtp update complete!");
+				aw_dbg("rtp update complete!");
 			aw_haptic->rtp_cnt = 0;
 			aw_haptic->rtp_init = false;
 			break;
@@ -1266,11 +1266,11 @@ static int wait_enter_rtp_mode(struct aw_haptic *aw_haptic)
 		ret = aw_haptic->func->judge_rtp_going(aw_haptic);
 		if (ret) {
 			rtp_work_flag = true;
-			aw_info("RTP_GO!");
+			aw_dbg("RTP_GO!");
 			break;
 		}
 		cnt--;
-		aw_info("wait for RTP_GO, glb_state=0x%02X", ret);
+		aw_dbg("wait for RTP_GO, glb_state=0x%02X", ret);
 		usleep_range(2000, 2500);
 	}
 	if (!rtp_work_flag) {
