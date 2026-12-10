@@ -12,6 +12,7 @@
 #include <linux/firmware.h>
 #include <linux/proc_fs.h>
 #include <linux/mman.h>
+#include <linux/math.h>
 
 #include "haptic_hv.h"
 #include "haptic_hv_reg.h"
@@ -843,6 +844,32 @@ static uint8_t input_scale_gain(uint32_t val)
 	return val ? max_t(uint8_t, 1, val * 0x80 / 0x7fff) : 0;
 }
 
+/*
+ * QTI Vibrator HAL with USE_PRIMITIVE_EFFECT_STREAM encodes powf(min(amp, 0.882f), 2.0f) * 255
+ * into int8_t (wrapping u >= 128 negative) and scales by LIGHT_MAGNITUDE (0x3fff) + 0x800.
+ * Recover u in [0..198] and undo the square curve so primitives scale linearly up to 0x80.
+ */
+static uint8_t input_primitive_gain(int16_t mag)
+{
+	int u;
+
+	if (mag >= 0x3fff)
+		return input_scale_gain((uint16_t)mag);
+
+	if (mag < 0)
+		u = 256 - ((-(mag - 0x800) * 255 + 0x1fff) / 0x3fff);
+	else if (mag >= 0x800)
+		u = ((mag - 0x800) * 255 + 0x1fff) / 0x3fff;
+	else
+		return input_scale_gain((uint16_t)mag);
+
+	if (u <= 0)
+		return 0;
+	u = min_t(int, u, 198);
+
+	return clamp_t(uint8_t, int_sqrt((unsigned long)u * 128 * 128 / 198), 1, 0x80);
+}
+
 static void input_cancel_pending_work(struct aw_haptic *aw_haptic)
 {
 	aw_haptic->state = 0;
@@ -917,8 +944,7 @@ static int input_upload_custom_fifo(struct aw_haptic *aw_haptic,
 	mutex_lock(&aw_haptic->lock);
 	aw_rtp_stop_locked(aw_haptic);
 
-	/* Clamp u16-cast magnitude on s16 overflow in QTI HAL */
-	aw_haptic->gain = input_scale_gain((uint16_t)effect->u.periodic.magnitude);
+	aw_haptic->gain = input_primitive_gain(effect->u.periodic.magnitude);
 	aw_haptic->activate_mode = AW_RTP_MODE;
 	aw_haptic->custom_rtp = true;
 
