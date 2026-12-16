@@ -37,6 +37,7 @@
 
 #include <linux/string.h>
 
+#include <soc/oplus/system/oplus_project.h>
 #include "syna_tcm2.h"
 #include "tcm/synaptics_touchcom_core_dev.h"
 #include "tcm/synaptics_touchcom_func_base.h"
@@ -973,6 +974,7 @@ static ssize_t syna_sysfs_high_rate_write(struct device *device,
         int retval;
         unsigned long val;
 
+		int prj_id = get_project();
         if (!tcm || !tcm->tcm_dev)
                 return -ENODEV;
 
@@ -982,7 +984,10 @@ static ssize_t syna_sysfs_high_rate_write(struct device *device,
         if (val == 1)
                 retval = syna_tcm_set_dynamic_config(tcm->tcm_dev, 0xE6, 1, RESP_IN_ATTN);
         else if (val == 0)
-                retval = syna_tcm_set_dynamic_config(tcm->tcm_dev, 0xE6, 2, RESP_IN_ATTN);
+				if ( prj_id == 24881 || prj_id == 24882)
+					retval = syna_tcm_set_dynamic_config(tcm->tcm_dev, 0xE6, 3, RESP_IN_ATTN);
+				else
+					retval = syna_tcm_set_dynamic_config(tcm->tcm_dev, 0xE6, 2, RESP_IN_ATTN);
         else
                 return -EINVAL;
 
