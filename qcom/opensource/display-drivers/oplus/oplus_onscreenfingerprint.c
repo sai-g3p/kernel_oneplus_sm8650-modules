@@ -281,9 +281,11 @@ int oplus_ofp_init(void *dsi_panel)
 		if (!oplus_ofp_oled_capacitive_is_enabled()) {
 			/* add workqueue to send ui ready */
 			if (!strcmp(panel->type, "primary")) {
-				p_oplus_ofp_params->uiready_event_wq = create_singlethread_workqueue("uiready_event_0");
+				p_oplus_ofp_params->uiready_event_wq = alloc_workqueue("uiready_event_0",
+						WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);
 			} else if (!strcmp(panel->type, "secondary")) {
-				p_oplus_ofp_params->uiready_event_wq = create_singlethread_workqueue("uiready_event_1");
+				p_oplus_ofp_params->uiready_event_wq = alloc_workqueue("uiready_event_1",
+						WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);
 			}
 			INIT_WORK(&p_oplus_ofp_params->uiready_event_work, oplus_ofp_uiready_event_work_handler);
 
