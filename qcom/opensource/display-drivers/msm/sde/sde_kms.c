@@ -81,6 +81,7 @@
 
 #include <linux/cpu_boost.h>
 #include <soc/qcom/dcvs_boost.h>
+#include <linux/devfreq.h>
 
 #if IS_ENABLED(CONFIG_SMMU_PROXY)
 #include <smmu-proxy/include/uapi/linux/qti-smmu-proxy.h>
