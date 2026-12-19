@@ -42,6 +42,7 @@ def define_pineapple(t, v, lt=None):
             "PXLW_IRIS_DUAL",
 #endif /* CONFIG_PXLW_IRIS */
             "CONFIG_MSM_EXT_DISPLAY",
+            "CONFIG_SMMU_PROXY",
         ],
         lunch_target = lt,
 )
@@ -130,6 +131,7 @@ def define_volcano(t, v, lt=None):
             "CONFIG_PXLW_IRIS",
             "PXLW_IRIS_DUAL",
 #endif /* CONFIG_PXLW_IRIS */
+            "CONFIG_SMMU_PROXY",
         ],
         lunch_target = lt,
 )

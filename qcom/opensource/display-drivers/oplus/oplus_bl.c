@@ -555,7 +555,7 @@ int oplus_display_panel_set_demura2_offset(void)
 		mutex_lock(&display->display_lock);
 		mutex_lock(&panel->panel_lock);
 
-		rc |= dsi_display_override_dma_cmd_trig(display, DSI_TRIGGER_SW_SEOF);
+		rc |= dsi_display_override_dma_cmd_trig(display, DSI_TRIGGER_SW_SOF);
 		rc |= dsi_panel_tx_cmd_set(panel, cmd_set_demura2_offset, false);
 		rc |= dsi_display_override_dma_cmd_trig(display, DSI_TRIGGER_NONE);
 
