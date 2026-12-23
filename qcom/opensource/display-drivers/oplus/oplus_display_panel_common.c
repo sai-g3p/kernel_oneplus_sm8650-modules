@@ -2488,7 +2488,7 @@ void oplus_panel_switch_to_sync_te(struct dsi_panel *panel)
 
 	SDE_ATRACE_BEGIN("oplus_panel_switch_to_sync_te");
 	if (delay >= 0) {
-		if (panel->last_refresh_rate == 120) {
+		if (panel->last_refresh_rate == 120 || panel->last_refresh_rate == 144) {
 			if (vsync_cost < 1000)
 				usleep_range(1 * 1000, (1 * 1000) + 100);
 		} else if (panel->last_refresh_rate == 60) {
@@ -2502,7 +2502,7 @@ void oplus_panel_switch_to_sync_te(struct dsi_panel *panel)
 		if (frame_end < debounce_time) {
 			if (panel->last_refresh_rate == 60) {
 				usleep_range(9 * 1000, (9 * 1000) + 100);
-			} else if (panel->last_refresh_rate == 120) {
+			} else if (panel->last_refresh_rate == 120 || panel->last_refresh_rate == 144) {
 				usleep_range(2 * 1000, (2 * 1000) + 100);
 			}
 		}

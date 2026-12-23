@@ -209,7 +209,7 @@ int sde_connector_update_backlight(struct drm_connector *connector, bool post)
 		int off_delay = 0, off_delay_after = 0;
 		int delay = 0, delay_after = 0;
 
-		if (panel->cur_mode->timing.refresh_rate == 120) {
+		if (panel->cur_mode->timing.refresh_rate >= 120) {
 			if (bl_lvl < 103) {
 				on_vblank = 0;
 				off_vblank = 2;
