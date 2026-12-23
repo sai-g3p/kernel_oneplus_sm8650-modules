@@ -1429,6 +1429,10 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 	}
 
 	c_conn = to_sde_connector(connector);
+
+	if (c_conn->allow_bl_update)
+		return;
+
 	display = (struct dsi_display *) c_conn->display;
 
 	/*
