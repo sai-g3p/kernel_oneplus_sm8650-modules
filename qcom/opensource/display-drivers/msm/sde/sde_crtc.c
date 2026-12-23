@@ -7098,6 +7098,9 @@ static int sde_crtc_atomic_set_property(struct drm_crtc *crtc,
 #endif /* OPLUS_FEATURE_DISPLAY */
 	/* check with cp property system first */
 	ret = sde_cp_crtc_set_property(crtc, state, property, val);
+#ifdef OPLUS_FEATURE_DISPLAY
+	mutex_unlock(&priv->dspp_lock);
+#endif /* OPLUS_FEATURE_DISPLAY */
 	if (ret != -ENOENT)
 		goto exit;
 
@@ -7202,9 +7205,6 @@ exit:
 				property->base.id, val);
 	}
 
-#ifdef OPLUS_FEATURE_DISPLAY
-	mutex_unlock(&priv->dspp_lock);
-#endif /* OPLUS_FEATURE_DISPLAY */
 	SDE_ATRACE_END("sde_crtc_atomic_set_property");
 	return ret;
 }
