@@ -221,7 +221,7 @@ static int gen7_timed_poll_check_rscc(struct gen7_gmu_device *gmu,
 	u32 value;
 
 	return readl_poll_timeout(gmu->rscc_virt + (offset << 2), value,
-		(value & mask) == expected_ret, 100, timeout * 1000);
+		(value & mask) == expected_ret, 40, timeout * 1000);
 }
 
 struct gen7_gmu_device *to_gen7_gmu(struct adreno_device *adreno_dev)

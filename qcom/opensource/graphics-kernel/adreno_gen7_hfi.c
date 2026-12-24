@@ -289,7 +289,7 @@ static int poll_gmu_reg(struct adreno_device *adreno_dev,
 			break;
 		}
 
-		usleep_range(10, 100);
+		usleep_range(10, 40);
 	}
 
 	/* Check one last time */
